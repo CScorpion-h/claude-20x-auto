@@ -794,32 +794,17 @@ type batchExportResult struct {
 	Errors     []string
 }
 
-// exportPushJobs 批量：OAuth 换票后合并写一个 JSON / 一个 sk；可选逐个推送。
+// exportPushJobs 批量：每个已登录任务单独写 JSON / sk（不合并 batch），推送逐个 POST。
 func (s *Server) exportPushJobs(list []*jobs.Job, exportJSON, exportSK, doPush bool) (*batchExportResult, error) {
 	out := &batchExportResult{}
-	cfg := s.Sub2Cfg.Get()
-	var payloads []sub2.AccountPayload
-	var skLines []string
-	stamp := time.Now().Format("20060102_150405")
+	var jsonPaths, skPaths []string
 
 	for _, j := range list {
 		if j == nil || strings.TrimSpace(j.SessionKey) == "" {
 			continue
 		}
-		s.Jobs.Log(j.ID, fmt.Sprintf("批量导出/推送开始（共 %d 个已登录任务）…", len(list)))
-		needOAuth := exportJSON || doPush
-		result, err := sub2.ExportAndPush(sub2.ExportInput{
-			SessionKey:  j.SessionKey,
-			ProxyURL:    j.ProxyURL,
-			Email:       j.Email,
-			OrgUUID:     j.OrgUUID,
-			AccountUUID: j.AccountUUID,
-			Notes:       "Imported from Claude SEPA Helper",
-			Concurrency: cfg.Concurrency,
-			ExportJSON:  false,
-			ExportSKTxt: false,
-			OAuthOnly:   needOAuth,
-		}, cfg, "", doPush)
+		s.Jobs.Log(j.ID, fmt.Sprintf("批量导出/推送（共 %d 个已登录任务，每号单独文件）…", len(list)))
+		result, err := s.exportPushJob(j, exportJSON, exportSK, doPush)
 		if err != nil {
 			out.Fail++
 			msg := j.Email + ": " + err.Error()
@@ -829,59 +814,29 @@ func (s *Server) exportPushJobs(list []*jobs.Job, exportJSON, exportSK, doPush b
 		}
 		out.OK++
 		out.Emails = append(out.Emails, j.Email)
-		if exportSK {
-			email := strings.TrimSpace(j.Email)
-			if email == "" {
-				email = "unknown"
+		if result != nil {
+			if result.ExportPath != "" {
+				jsonPaths = append(jsonPaths, result.ExportPath)
 			}
-			skLines = append(skLines, email+"----"+strings.TrimSpace(j.SessionKey))
-		}
-		if exportJSON && hasAccessToken(result.Payload.Credentials) {
-			payloads = append(payloads, result.Payload)
-		}
-		if result.Uploaded {
-			out.Uploaded++
-			msg := "已推送到 sub2api"
-			if result.AccountID != "" {
-				msg += "（账号 ID: " + result.AccountID + "）"
+			if result.SKTxtPath != "" {
+				skPaths = append(skPaths, result.SKTxtPath)
 			}
-			s.Jobs.Log(j.ID, msg)
-			if result.ResolvedGroup > 0 {
-				s.Jobs.Log(j.ID, fmt.Sprintf("推送使用分组 group_ids=[%d]（配置=%s）", result.ResolvedGroup, cfg.Group))
+			if result.Uploaded {
+				out.Uploaded++
 			}
 		}
 	}
 
-	if exportSK && len(skLines) > 0 {
-		if err := os.MkdirAll(s.ExportDir, 0o755); err != nil {
-			return out, err
-		}
-		path := filepath.Join(s.ExportDir, fmt.Sprintf("batch_sk_%s.txt", stamp))
-		if err := os.WriteFile(path, []byte(strings.Join(skLines, "\n")+"\n"), 0o600); err != nil {
-			return out, err
-		}
-		out.SKTxtPath = path
-		for _, j := range list {
-			if j != nil && j.SessionKey != "" {
-				s.Jobs.Log(j.ID, "已写入批量 sk 文本: "+path)
-			}
+	if len(jsonPaths) > 0 {
+		out.ExportPath = jsonPaths[0]
+		if len(jsonPaths) > 1 {
+			out.ExportPath = fmt.Sprintf("%s (+%d)", jsonPaths[0], len(jsonPaths)-1)
 		}
 	}
-	if exportJSON && len(payloads) > 0 {
-		if err := os.MkdirAll(s.ExportDir, 0o755); err != nil {
-			return out, err
-		}
-		path := filepath.Join(s.ExportDir, fmt.Sprintf("batch_%daccounts_%s.json", len(payloads), stamp))
-		if err := sub2.WriteJSON(path, sub2.BuildBatchFile(payloads...)); err != nil {
-			return out, err
-		}
-		out.ExportPath = path
-		for _, j := range list {
-			if j == nil || j.SessionKey == "" {
-				continue
-			}
-			_ = s.Jobs.Update(j.ID, func(x *jobs.Job) { x.Sub2JSONPath = path })
-			s.Jobs.Log(j.ID, "已写入批量 OAuth JSON: "+path)
+	if len(skPaths) > 0 {
+		out.SKTxtPath = skPaths[0]
+		if len(skPaths) > 1 {
+			out.SKTxtPath = fmt.Sprintf("%s (+%d)", skPaths[0], len(skPaths)-1)
 		}
 	}
 
@@ -892,14 +847,6 @@ func (s *Server) exportPushJobs(list []*jobs.Job, exportJSON, exportSK, doPush b
 		return out, fmt.Errorf("部分失败 %d/%d", out.Fail, out.OK+out.Fail)
 	}
 	return out, nil
-}
-
-func hasAccessToken(m map[string]any) bool {
-	if m == nil {
-		return false
-	}
-	v, ok := m["access_token"]
-	return ok && v != nil && strings.TrimSpace(fmt.Sprint(v)) != ""
 }
 
 // exportPushJob：OAuth（generate-auth-url 链路）→ 批次 JSON；可选 email----sk txt；推送 POST /accounts。
