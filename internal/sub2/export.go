@@ -56,6 +56,8 @@ type ExportInput struct {
 	Concurrency int
 	ExportJSON  bool // 写批次 JSON（默认 true）
 	ExportSKTxt bool // 额外写 email----sessionKey txt
+	// OAuthOnly：只换票组装 payload，不写文件（供批量导出合并写盘）
+	OAuthOnly bool
 	// TokenInfo 若已有 OAuth，优先生效写入 credentials
 	TokenInfo map[string]any
 }

@@ -72,7 +72,7 @@ func ExportAndPush(in ExportInput, cfg Config, exportDir string, doPush bool) (*
 		baseName = "claude"
 	}
 	stamp := time.Now().Format("20060102_150405")
-	needOAuth := in.ExportJSON || doPush
+	needOAuth := in.ExportJSON || doPush || in.OAuthOnly
 
 	// 仅导出 sk 文本：不换票
 	if in.ExportSKTxt && exportDir != "" {

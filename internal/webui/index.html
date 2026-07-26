@@ -224,7 +224,7 @@
 
     <div class="card">
       <h2>sub2api 导出</h2>
-      <p class="hint">OAuth 批次 JSON；分组只写 group_ids。勾选自动导出后一般不用再点导出。</p>
+      <p class="hint">OAuth 批次 JSON；分组只写 group_ids。按钮会处理<strong>当前全部已登录任务</strong>（合并一个 JSON / 一个 sk 文本；推送则逐个上传）。勾选自动导出后全自动跑也会每号各写一份。</p>
       <label>地址
         <input id="sub2-url" placeholder="https://your-sub2api.example.com">
       </label>
@@ -503,25 +503,38 @@ document.getElementById('btn-sub2-test').onclick = async () => {
 document.getElementById('btn-sub2-export').onclick = async () => {
   try {
     const sk = document.getElementById('sub2-auto-export-sk').checked;
+    setSub2Msg('正在导出全部已登录任务…');
     const r = await api('/api/jobs/export-sub2json', { method:'POST', body: JSON.stringify({ upload:false, exportJson:true, exportSk: sk }) });
-    let msg = '已导出 OAuth JSON: ' + (r.path||'');
-    if (r.skTxtPath) msg += ' · sk文本: ' + r.skTxtPath;
-    setSub2Msg(msg, true);
+    let msg = `已导出 ${r.ok||0}/${r.count||0} 个`;
+    if (r.path) msg += ' · JSON: ' + r.path;
+    if (r.skTxtPath) msg += ' · sk: ' + r.skTxtPath;
+    if (r.fail) msg += ` · 失败 ${r.fail}`;
+    if (r.warning) msg += ' · ' + r.warning;
+    setSub2Msg(msg, !r.fail);
     await refresh();
   } catch(e) { setSub2Msg(e.message, false); }
 };
 document.getElementById('btn-sub2-export-sk').onclick = async () => {
   try {
+    setSub2Msg('正在导出全部已登录任务的 sk…');
     const r = await api('/api/jobs/export-sub2json', { method:'POST', body: JSON.stringify({ upload:false, exportJson:false, exportSk:true }) });
-    setSub2Msg('已导出 email----sk: ' + (r.skTxtPath||r.path||''), true);
+    let msg = `已导出 sk ${r.ok||0}/${r.count||0} 个: ` + (r.skTxtPath||r.path||'');
+    if (r.fail) msg += ` · 失败 ${r.fail}`;
+    setSub2Msg(msg, !r.fail);
     await refresh();
   } catch(e) { setSub2Msg(e.message, false); }
 };
 document.getElementById('btn-sub2-push').onclick = async () => {
   try {
     const sk = document.getElementById('sub2-auto-export-sk').checked;
+    setSub2Msg('正在推送全部已登录任务…');
     const r = await api('/api/jobs/export-sub2json', { method:'POST', body: JSON.stringify({ upload:true, exportJson:true, exportSk: sk }) });
-    setSub2Msg('已推送' + (r.accountId ? '（ID: '+r.accountId+'）' : '') + (r.path ? ' · '+r.path : '') + (r.skTxtPath ? ' · '+r.skTxtPath : ''), true);
+    let msg = `已推送 ${r.uploaded||0}/${r.count||0} · 成功处理 ${r.ok||0}`;
+    if (r.path) msg += ' · ' + r.path;
+    if (r.skTxtPath) msg += ' · ' + r.skTxtPath;
+    if (r.fail) msg += ` · 失败 ${r.fail}`;
+    if (r.warning) msg += ' · ' + r.warning;
+    setSub2Msg(msg, !r.fail);
     await refresh();
   } catch(e) { setSub2Msg(e.message, false); }
 };

@@ -704,56 +704,202 @@ func (s *Server) handleJobExport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	j := s.Jobs.Get(req.JobID)
-	if j == nil || j.SessionKey == "" {
-		// 未指定时取最近一个有 sessionKey 的任务
-		items := s.Jobs.List()
-		for i := len(items) - 1; i >= 0; i-- {
-			if items[i].SessionKey != "" {
-				j = items[i]
-				break
-			}
-		}
-	}
-	if j == nil {
-		writeErr(w, fmt.Errorf("没有可导出的任务（需要已登录 sessionKey）"))
-		return
-	}
-	if j.SessionKey == "" {
-		writeErr(w, fmt.Errorf("缺少 sessionKey"))
-		return
-	}
-
-	cfg := s.Sub2Cfg.Get()
 	exportJSON := true
 	if req.ExportJSON != nil {
 		exportJSON = *req.ExportJSON
 	}
-	// 手动导出以请求体为准（UI 勾选/按钮）；自动流程走 AutoExportSK
-	result, err := s.exportPushJob(j, exportJSON, req.ExportSK, req.Upload)
-	if err != nil {
-		msg := err.Error()
-		if result != nil && result.SKTxtPath != "" {
-			msg += "（sk 文本已写出: " + result.SKTxtPath + "）"
+
+	var targets []*jobs.Job
+	if strings.TrimSpace(req.JobID) != "" {
+		j := s.Jobs.Get(req.JobID)
+		if j == nil || j.SessionKey == "" {
+			writeErr(w, fmt.Errorf("指定任务不可导出（需要已登录 sessionKey）"))
+			return
 		}
-		writeErr(w, fmt.Errorf("%s", msg))
+		targets = []*jobs.Job{j}
+	} else {
+		for _, j := range s.Jobs.List() {
+			if j != nil && strings.TrimSpace(j.SessionKey) != "" {
+				targets = append(targets, j)
+			}
+		}
+	}
+	if len(targets) == 0 {
+		writeErr(w, fmt.Errorf("没有可导出的任务（需要已登录 sessionKey）"))
+		return
+	}
+
+	// 单任务：保持原行为（每号单独文件）
+	if len(targets) == 1 {
+		result, err := s.exportPushJob(targets[0], exportJSON, req.ExportSK, req.Upload)
+		if err != nil {
+			msg := err.Error()
+			if result != nil && result.SKTxtPath != "" {
+				msg += "（sk 文本已写出: " + result.SKTxtPath + "）"
+			}
+			writeErr(w, fmt.Errorf("%s", msg))
+			return
+		}
+		cfg := s.Sub2Cfg.Get()
+		resp := map[string]any{
+			"path":          result.ExportPath,
+			"skTxtPath":     result.SKTxtPath,
+			"payload":       result.Payload,
+			"jobId":         targets[0].ID,
+			"count":         1,
+			"ok":            1,
+			"fail":          0,
+			"authUrl":       result.AuthURL,
+			"config":        map[string]any{"url": cfg.URL, "group": cfg.Group},
+			"resolvedGroup": result.ResolvedGroup,
+		}
+		if result.Uploaded {
+			resp["uploaded"] = true
+			resp["accountId"] = result.AccountID
+			resp["accountName"] = result.AccountName
+		}
+		writeJSON(w, resp)
+		return
+	}
+
+	// 多任务：合并为一个批次 JSON / 一个 sk 文本；推送则逐个 POST
+	batch, err := s.exportPushJobs(targets, exportJSON, req.ExportSK, req.Upload)
+	if err != nil && batch.OK == 0 {
+		writeErr(w, err)
 		return
 	}
 	resp := map[string]any{
-		"path":          result.ExportPath,
-		"skTxtPath":     result.SKTxtPath,
-		"payload":       result.Payload,
-		"jobId":         j.ID,
-		"authUrl":       result.AuthURL,
-		"config":        map[string]any{"url": cfg.URL, "group": cfg.Group},
-		"resolvedGroup": result.ResolvedGroup,
+		"path":      batch.ExportPath,
+		"skTxtPath": batch.SKTxtPath,
+		"count":     len(targets),
+		"ok":        batch.OK,
+		"fail":      batch.Fail,
+		"uploaded":  batch.Uploaded,
+		"errors":    batch.Errors,
+		"emails":    batch.Emails,
 	}
-	if result.Uploaded {
-		resp["uploaded"] = true
-		resp["accountId"] = result.AccountID
-		resp["accountName"] = result.AccountName
+	if err != nil {
+		resp["warning"] = err.Error()
 	}
 	writeJSON(w, resp)
+}
+
+type batchExportResult struct {
+	ExportPath string
+	SKTxtPath  string
+	OK         int
+	Fail       int
+	Uploaded   int
+	Emails     []string
+	Errors     []string
+}
+
+// exportPushJobs 批量：OAuth 换票后合并写一个 JSON / 一个 sk；可选逐个推送。
+func (s *Server) exportPushJobs(list []*jobs.Job, exportJSON, exportSK, doPush bool) (*batchExportResult, error) {
+	out := &batchExportResult{}
+	cfg := s.Sub2Cfg.Get()
+	var payloads []sub2.AccountPayload
+	var skLines []string
+	stamp := time.Now().Format("20060102_150405")
+
+	for _, j := range list {
+		if j == nil || strings.TrimSpace(j.SessionKey) == "" {
+			continue
+		}
+		s.Jobs.Log(j.ID, fmt.Sprintf("批量导出/推送开始（共 %d 个已登录任务）…", len(list)))
+		needOAuth := exportJSON || doPush
+		result, err := sub2.ExportAndPush(sub2.ExportInput{
+			SessionKey:  j.SessionKey,
+			ProxyURL:    j.ProxyURL,
+			Email:       j.Email,
+			OrgUUID:     j.OrgUUID,
+			AccountUUID: j.AccountUUID,
+			Notes:       "Imported from Claude SEPA Helper",
+			Concurrency: cfg.Concurrency,
+			ExportJSON:  false,
+			ExportSKTxt: false,
+			OAuthOnly:   needOAuth,
+		}, cfg, "", doPush)
+		if err != nil {
+			out.Fail++
+			msg := j.Email + ": " + err.Error()
+			out.Errors = append(out.Errors, msg)
+			s.Jobs.Log(j.ID, "批量导出/推送失败: "+err.Error())
+			continue
+		}
+		out.OK++
+		out.Emails = append(out.Emails, j.Email)
+		if exportSK {
+			email := strings.TrimSpace(j.Email)
+			if email == "" {
+				email = "unknown"
+			}
+			skLines = append(skLines, email+"----"+strings.TrimSpace(j.SessionKey))
+		}
+		if exportJSON && hasAccessToken(result.Payload.Credentials) {
+			payloads = append(payloads, result.Payload)
+		}
+		if result.Uploaded {
+			out.Uploaded++
+			msg := "已推送到 sub2api"
+			if result.AccountID != "" {
+				msg += "（账号 ID: " + result.AccountID + "）"
+			}
+			s.Jobs.Log(j.ID, msg)
+			if result.ResolvedGroup > 0 {
+				s.Jobs.Log(j.ID, fmt.Sprintf("推送使用分组 group_ids=[%d]（配置=%s）", result.ResolvedGroup, cfg.Group))
+			}
+		}
+	}
+
+	if exportSK && len(skLines) > 0 {
+		if err := os.MkdirAll(s.ExportDir, 0o755); err != nil {
+			return out, err
+		}
+		path := filepath.Join(s.ExportDir, fmt.Sprintf("batch_sk_%s.txt", stamp))
+		if err := os.WriteFile(path, []byte(strings.Join(skLines, "\n")+"\n"), 0o600); err != nil {
+			return out, err
+		}
+		out.SKTxtPath = path
+		for _, j := range list {
+			if j != nil && j.SessionKey != "" {
+				s.Jobs.Log(j.ID, "已写入批量 sk 文本: "+path)
+			}
+		}
+	}
+	if exportJSON && len(payloads) > 0 {
+		if err := os.MkdirAll(s.ExportDir, 0o755); err != nil {
+			return out, err
+		}
+		path := filepath.Join(s.ExportDir, fmt.Sprintf("batch_%daccounts_%s.json", len(payloads), stamp))
+		if err := sub2.WriteJSON(path, sub2.BuildBatchFile(payloads...)); err != nil {
+			return out, err
+		}
+		out.ExportPath = path
+		for _, j := range list {
+			if j == nil || j.SessionKey == "" {
+				continue
+			}
+			_ = s.Jobs.Update(j.ID, func(x *jobs.Job) { x.Sub2JSONPath = path })
+			s.Jobs.Log(j.ID, "已写入批量 OAuth JSON: "+path)
+		}
+	}
+
+	if out.OK == 0 && out.Fail > 0 {
+		return out, fmt.Errorf("全部失败（%d）：%s", out.Fail, strings.Join(out.Errors, "; "))
+	}
+	if out.Fail > 0 {
+		return out, fmt.Errorf("部分失败 %d/%d", out.Fail, out.OK+out.Fail)
+	}
+	return out, nil
+}
+
+func hasAccessToken(m map[string]any) bool {
+	if m == nil {
+		return false
+	}
+	v, ok := m["access_token"]
+	return ok && v != nil && strings.TrimSpace(fmt.Sprint(v)) != ""
 }
 
 // exportPushJob：OAuth（generate-auth-url 链路）→ 批次 JSON；可选 email----sk txt；推送 POST /accounts。
