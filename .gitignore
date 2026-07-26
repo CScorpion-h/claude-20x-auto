@@ -1,0 +1,23 @@
+# binaries
+*.exe
+*.exe~
+/claude-sepa
+/claude-sepa-ui
+
+# local runtime data & secrets
+/data/
+/sub2-account.json
+/account.json
+
+# capture / debug
+*.har
+*.log
+
+# release artifacts (rebuild with scripts/pack-deploy.ps1)
+/release/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+.DS_Store

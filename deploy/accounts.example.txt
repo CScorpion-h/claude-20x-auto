@@ -1,0 +1,3 @@
+# Microsoft account import example (paste into UI)
+# Format: email----password----clientId----refreshToken
+user@outlook.com----your_password----xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx----M.C5_BL2.0.U.-xxxx

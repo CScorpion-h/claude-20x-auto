@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Claude SEPA Auto</title>
+  <style>
+    :root {
+      --bg: #0e1219;
+      --panel: #151b27;
+      --line: #2a3346;
+      --text: #e8edf5;
+      --muted: #8b97ab;
+      --ok: #3faf7a;
+      --accent: #3d9a84;
+      --err: #ef8d8d;
+      --mono: ui-monospace, Consolas, "Cascadia Mono", monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font: 13px/1.45 system-ui, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      overflow: hidden;
+    }
+    .app {
+      height: 100%;
+      display: grid;
+      grid-template-columns: minmax(360px, 42%) 1fr;
+      grid-template-rows: auto 1fr;
+      gap: 0;
+    }
+    .topbar {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--line);
+      background: var(--panel);
+    }
+    .topbar h1 { font-size: 16px; margin: 0; font-weight: 700; letter-spacing: .02em; }
+    .topbar .sub { color: var(--muted); font-size: 12px; margin: 0; }
+    .pane {
+      min-height: 0;
+      overflow: auto;
+      padding: 12px 14px 20px;
+    }
+    .pane-left { border-right: 1px solid var(--line); }
+    .pane-right {
+      display: flex;
+      flex-direction: column;
+      padding-bottom: 12px;
+      background: #0c1018;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    .card h2 {
+      font-size: 12px;
+      font-weight: 700;
+      margin: 0 0 8px;
+      color: #c5d0e2;
+      text-transform: uppercase;
+      letter-spacing: .04em;
+    }
+    .hint { color: var(--muted); font-size: 11px; margin: 0 0 8px; line-height: 1.4; }
+    .flow {
+      display: flex; flex-wrap: wrap; gap: 4px 6px;
+      font-size: 11px; color: var(--muted); margin: 0 0 10px;
+    }
+    .flow span { background: #101522; border: 1px solid var(--line); padding: 2px 7px; border-radius: 6px; }
+    .flow b { color: #c9d4e8; font-weight: 600; }
+    label { display: block; font-size: 11px; color: var(--muted); margin: 0 0 4px; }
+    textarea, input, button {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: #101522;
+      color: var(--text);
+      padding: 8px 9px;
+      font: inherit;
+    }
+    textarea {
+      min-height: 88px;
+      max-height: 160px;
+      font-family: var(--mono);
+      font-size: 11px;
+      resize: vertical;
+    }
+    .row { display: grid; gap: 8px; align-items: end; margin-top: 8px; }
+    .row-2 { grid-template-columns: 1fr 1fr; }
+    .row-3 { grid-template-columns: 1fr 1fr 1fr; }
+    .row-run { grid-template-columns: 1fr 1fr 1fr auto; }
+    .row-btns { grid-template-columns: repeat(auto-fill, minmax(96px, auto)); }
+    .checks {
+      display: flex; flex-wrap: wrap; gap: 8px 14px;
+      margin-top: 8px; color: var(--text); font-size: 12px;
+    }
+    .checks label { display: flex; gap: 6px; align-items: center; margin: 0; cursor: pointer; }
+    .checks input { width: auto; }
+    button { cursor: pointer; background: #243049; width: auto; white-space: nowrap; }
+    button:hover { filter: brightness(1.08); }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    button.primary { background: var(--accent); color: #04140f; font-weight: 700; border-color: #2f7d6a; }
+    .msg { min-height: 16px; font-size: 11px; color: var(--muted); margin-top: 6px; word-break: break-word; }
+    .msg.ok { color: #7dcea0; } .msg.err { color: var(--err); }
+    .pill {
+      display: inline-block; padding: 2px 7px; border-radius: 999px;
+      border: 1px solid var(--line); font-size: 11px; color: var(--muted); margin: 2px 4px 2px 0;
+    }
+    .right-head {
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 8px; margin-bottom: 8px; flex-shrink: 0;
+    }
+    .right-head strong { font-size: 13px; }
+    .right-head .actions { display: flex; gap: 6px; }
+    .logs {
+      flex: 1 1 auto;
+      min-height: 200px;
+      background: #060910;
+      border: 1px solid #3a455c;
+      border-radius: 8px;
+      padding: 10px 12px;
+      overflow: auto;
+      font: 13px/1.65 var(--mono);
+      color: #dce6f5;
+      word-break: break-word;
+    }
+    .logs .ll { display: block; padding: 1px 0; border-left: 2px solid transparent; padding-left: 8px; margin-left: -2px; }
+    .logs .ll-time { color: #7f92b0; }
+    .logs .ll-ok { color: #6ee7a8; border-left-color: #2f9e68; }
+    .logs .ll-err { color: #ff9b9b; border-left-color: #d65a5a; }
+    .logs .ll-warn { color: #f0c674; border-left-color: #c9853d; }
+    .logs .ll-step { color: #8ec5ff; border-left-color: #4a8fd4; }
+    .logs .ll-dim { color: #9aa8bf; }
+    .table-wrap {
+      flex: 0 0 auto;
+      max-height: 28vh;
+      overflow: auto;
+      margin-top: 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 11px; }
+    th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+    th { color: var(--muted); position: sticky; top: 0; background: var(--panel); }
+    .mono { font-family: var(--mono); word-break: break-all; }
+    @media (max-width: 960px) {
+      body { overflow: auto; }
+      .app {
+        height: auto;
+        grid-template-columns: 1fr;
+        grid-template-rows: auto auto auto;
+      }
+      .pane-left { border-right: 0; border-bottom: 1px solid var(--line); max-height: none; }
+      .pane-right { min-height: 55vh; }
+      .logs { min-height: 240px; }
+    }
+  </style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <h1>Claude SEPA Auto</h1>
+    <p class="sub">IMAP magic-link · sticky 代理 · 账单/IBAN 固定 DE · SEPA → privacy → OAuth 导出</p>
+  </header>
+
+  <aside class="pane pane-left">
+    <div class="card">
+      <h2>运行</h2>
+      <div class="flow">
+        <span><b>login</b></span><span><b>IMAP</b></span><span><b>verify</b></span>
+        <span><b>SEPA</b></span><span><b>privacy</b></span><span><b>export</b></span>
+      </div>
+      <label>代理模板（{sid} = 1号1IP）
+        <input id="proxy-tpl" value="socks5://USER-region-Rand-sid-{sid}-t-120:PASSWORD@host.example.com:3000" placeholder="socks5://USER-region-Rand-sid-{sid}-t-120:PASSWORD@host:port">
+      </label>
+      <div class="row row-btns" style="margin-top:8px">
+        <button id="btn-save-proxy">保存代理</button>
+        <button id="btn-test-proxy">检测代理</button>
+      </div>
+      <div class="msg" id="proxy-msg"></div>
+    </div>
+
+    <div class="card">
+      <h2>IBAN 复用库</h2>
+      <p class="hint">结账成功自动入库；下次优先复用（可多次）。库空则现场生成。无手动导入。</p>
+      <div id="iban-stats" style="margin:4px 0 8px"></div>
+      <div class="row row-btns">
+        <button id="btn-iban-refresh">刷新库</button>
+        <button id="btn-iban-clear">清空复用库</button>
+      </div>
+      <div class="msg" id="iban-msg"></div>
+    </div>
+
+    <div class="card">
+      <h2>账号池</h2>
+      <label>每行：email----password----clientId----refreshToken
+        <textarea id="accounts" placeholder="user@outlook.com----pass----9e5f94bc-...----M.C503_BL2.0..."></textarea>
+      </label>
+      <div class="row row-run">
+        <label>数量
+          <input id="count" type="number" min="1" value="1">
+        </label>
+        <label>并发
+          <input id="concurrency" type="number" min="1" max="50" value="3">
+        </label>
+        <label>等码(秒)
+          <input id="wait" type="number" min="30" value="120">
+        </label>
+        <button class="primary" id="btn-run">全自动跑</button>
+      </div>
+      <div id="stats" style="margin-top:8px"></div>
+      <div class="msg" id="msg"></div>
+    </div>
+
+    <div class="card">
+      <h2>sub2api 导出</h2>
+      <p class="hint">OAuth 批次 JSON；分组只写 group_ids。勾选自动导出后一般不用再点导出。</p>
+      <label>地址
+        <input id="sub2-url" placeholder="https://your-sub2api.example.com">
+      </label>
+      <div class="row row-2">
+        <label>管理员邮箱
+          <input id="sub2-email" placeholder="admin@example.com" autocomplete="off">
+        </label>
+        <label>密码
+          <input id="sub2-password" type="password" placeholder="已保存则留空">
+        </label>
+      </div>
+      <div class="row row-2">
+        <label>API Key（可选）
+          <input id="sub2-key" type="password" placeholder="已保存则留空">
+        </label>
+        <label>分组 ID/名
+          <input id="sub2-group" placeholder="2" value="2">
+        </label>
+      </div>
+      <div class="checks">
+        <label><input id="sub2-auto-export" type="checkbox" checked> 自动导出 JSON</label>
+        <label><input id="sub2-auto-export-sk" type="checkbox"> 导出 sk 文本</label>
+        <label><input id="sub2-auto-push" type="checkbox"> 自动推送</label>
+      </div>
+      <div class="row row-btns" style="margin-top:10px">
+        <button id="btn-sub2-save">保存</button>
+        <button id="btn-sub2-test">测试</button>
+        <button id="btn-sub2-export">导出 JSON</button>
+        <button id="btn-sub2-export-sk">导出 sk</button>
+        <button class="primary" id="btn-sub2-push">推送</button>
+      </div>
+      <div class="msg" id="sub2-msg"></div>
+    </div>
+  </aside>
+
+  <main class="pane pane-right">
+    <div class="right-head">
+      <strong>任务日志</strong>
+      <div class="actions">
+        <button id="btn-refresh">刷新</button>
+      </div>
+    </div>
+    <div class="logs" id="logs"><span class="ll ll-dim">等待运行…</span></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>阶段</th><th>邮箱</th><th>付款</th><th>订阅</th><th>错误</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </main>
+</div>
+<script>
+async function api(path, opts={}) {
+  const res = await fetch(path, { headers:{'Content-Type':'application/json'}, ...opts });
+  const data = await res.json().catch(()=>({}));
+  if (!res.ok || data.error) throw new Error(data.error || res.statusText);
+  return data;
+}
+function setMsg(t, ok) {
+  const el = document.getElementById('msg');
+  el.textContent = t || '';
+  el.className = 'msg' + (ok===true?' ok':ok===false?' err':'');
+}
+function setSub2Msg(t, ok) {
+  const el = document.getElementById('sub2-msg');
+  el.textContent = t || '';
+  el.className = 'msg' + (ok===true?' ok':ok===false?' err':'');
+}
+function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function logLineClass(line) {
+  const s = line.toLowerCase();
+  if (/失败|错误|error|fail|拒绝|超时且无|未完成/.test(line) || /authentication failed|permission_error/.test(s)) return 'll-err';
+  if (/警告|warning|跳过|勿重复/.test(line)) return 'll-warn';
+  if (/成功|完成|已导出|已同意|已创建|可用|ok\b|active|entitled/.test(line)) return 'll-ok';
+  if (/协议|stripe|oauth|sepa|privacy|imap|checkout|approve|confirm/.test(s)) return 'll-step';
+  return 'll-dim';
+}
+function setLogs(text) {
+  const el = document.getElementById('logs');
+  const raw = (text || '').trim();
+  if (!raw) {
+    el.innerHTML = '<span class="ll ll-dim">等待运行…</span>';
+    return;
+  }
+  el.innerHTML = raw.split('\n').map(line => {
+    const m = line.match(/^(\d{2}:\d{2}:\d{2})\s*(.*)$/);
+    const cls = logLineClass(line);
+    if (m) {
+      return `<span class="ll ${cls}"><span class="ll-time">${escapeHtml(m[1])}</span> ${escapeHtml(m[2])}</span>`;
+    }
+    return `<span class="ll ${cls}">${escapeHtml(line)}</span>`;
+  }).join('');
+  el.scrollTop = el.scrollHeight;
+}
+async function loadSub2() {
+  const c = await api('/api/sub2-config');
+  if (c.url) document.getElementById('sub2-url').value = c.url;
+  document.getElementById('sub2-email').value = c.email || '';
+  document.getElementById('sub2-group').value = c.group || c.groupId || '2';
+  document.getElementById('sub2-auto-export').checked = !!c.autoExport;
+  document.getElementById('sub2-auto-export-sk').checked = !!c.autoExportSk;
+  document.getElementById('sub2-auto-push').checked = !!c.autoPush;
+  document.getElementById('sub2-key').placeholder = c.hasApiKey ? '已保存，留空不改' : '可选，可替代邮箱密码';
+  document.getElementById('sub2-password').placeholder = c.hasPassword ? '已保存，留空不改' : '与邮箱配套填写';
+  const mode = c.authMode === 'api_key' ? 'API Key' : (c.authMode === 'password' ? '管理员账密' : '未配置');
+  setSub2Msg('当前鉴权: ' + mode + (c.hasAuth ? '' : '（推送前请配置）'), c.hasAuth);
+}
+function countPoolLines() {
+  return document.getElementById('accounts').value
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(l => l && !l.startsWith('#') && l.includes('----')).length;
+}
+function syncCountFromPool() {
+  const n = countPoolLines();
+  document.getElementById('count').value = String(Math.max(1, n || 1));
+}
+function setProxyMsg(t, ok) {
+  const el = document.getElementById('proxy-msg');
+  el.textContent = t || '';
+  el.className = 'msg' + (ok===true?' ok':ok===false?' err':'');
+}
+function setIbanMsg(t, ok) {
+  const el = document.getElementById('iban-msg');
+  el.textContent = t || '';
+  el.className = 'msg' + (ok===true?' ok':ok===false?' err':'');
+}
+async function loadIBANPool() {
+  const r = await api('/api/iban-pool');
+  const n = r.count || 0;
+  const uses = r.totalUses || 0;
+  document.getElementById('iban-stats').innerHTML =
+    `<span class="pill">库内 ${n} 条</span><span class="pill">总复用 ${uses} 次</span>`;
+  return r;
+}
+async function refresh() {
+  const [acc, jobs] = await Promise.all([api('/api/accounts'), api('/api/jobs')]);
+  const s = acc.stats || {};
+  document.getElementById('stats').innerHTML = ['total','idle','running','done','failed']
+    .map(k => `<span class="pill">${k}:${s[k]||0}</span>`).join('');
+  const items = jobs.items || [];
+  document.getElementById('tbody').innerHTML = items.slice(0,30).map(j => `
+    <tr>
+      <td>${j.phase||'-'}</td>
+      <td class="mono">${j.email||''}</td>
+      <td class="mono">${j.paymentStatus||'-'}</td>
+      <td>${j.subscriptionId? '已创建' : (j.subStatus|| (j.entitled?'entitled':'-'))} ${j.subPayType||''}</td>
+      <td class="mono">${j.lastError||''}</td>
+    </tr>`).join('');
+  if (items[0]) {
+    setLogs((items[0].logs||[]).join('\n') || '暂无日志');
+  } else {
+    setLogs('等待运行…');
+  }
+  try { await loadIBANPool(); } catch {}
+}
+document.getElementById('btn-save-proxy').onclick = async () => {
+  try {
+    await api('/api/proxy-template', { method:'POST', body: JSON.stringify({ template: document.getElementById('proxy-tpl').value.trim() }) });
+    setProxyMsg('代理模板已保存', true);
+  } catch(e) { setProxyMsg(e.message, false); }
+};
+document.getElementById('btn-test-proxy').onclick = async () => {
+  const btn = document.getElementById('btn-test-proxy');
+  try {
+    btn.disabled = true;
+    setProxyMsg('正在生成随机 SID 并检测出口 IP…');
+    const r = await api('/api/proxy-template/test', {
+      method:'POST',
+      body: JSON.stringify({ template: document.getElementById('proxy-tpl').value.trim() })
+    });
+    setProxyMsg(`代理可用 · SID=${r.sid} · 出口 IP=${r.exitIp || '-'} · ${r.result?.latencyMs||0}ms`, true);
+  } catch(e) { setProxyMsg('代理检测失败: ' + e.message, false); }
+  finally { btn.disabled = false; }
+};
+document.getElementById('btn-run').onclick = async () => {
+  const btn = document.getElementById('btn-run');
+  try {
+    btn.disabled = true;
+    syncCountFromPool();
+    setLogs('等待运行…');
+    setMsg('保存代理 → 导入账号 → 发码/IMAP取码/验码/结账…');
+    await api('/api/proxy-template', { method:'POST', body: JSON.stringify({ template: document.getElementById('proxy-tpl').value.trim() }) });
+    const text = document.getElementById('accounts').value;
+    if (!text.trim() || countPoolLines() < 1) {
+      throw new Error('请在账号框粘贴要跑的账号（每行一条），全自动只会跑文本框里的号');
+    }
+    const imp = await api('/api/accounts/import', { method:'POST', body: JSON.stringify({ text }) });
+    const emails = imp.emails || [];
+    if (!emails.length) {
+      throw new Error('未能从文本框解析出有效账号，格式：email----password----clientId----refreshToken');
+    }
+    const upd = imp.updated != null ? imp.updated : (imp.skipped || 0);
+    setMsg(`已入库：新增 ${imp.added||0}，更新 ${upd} · 本次将跑 ${emails.length} 个：${emails.join(', ')}`, true);
+    syncCountFromPool();
+    const r = await api('/api/auto-run', {
+      method:'POST',
+      body: JSON.stringify({
+        count: emails.length,
+        emails,
+        concurrency: Number(document.getElementById('concurrency').value||3),
+        waitSec: Number(document.getElementById('wait').value||120),
+        plan: 'max_20x',
+        country: 'DE'
+      })
+    });
+    const ok = (r.results||[]).filter(x=>x.ok).length;
+    const fail = (r.results||[]).length - ok;
+    setMsg(`完成：成功 ${ok}，失败 ${fail} · 并发 ${r.concurrency||1} · 指纹库 ${r.fingerprints||0}`, fail===0);
+    const first = (r.results||[])[0];
+    if (first && first.job && first.job.logs) {
+      setLogs(first.job.logs.join('\n'));
+    }
+    await refresh();
+  } catch(e) {
+    setMsg(e.message, false);
+    await refresh();
+  } finally {
+    btn.disabled = false;
+  }
+};
+document.getElementById('btn-refresh').onclick = () => refresh().catch(e=>setMsg(e.message,false));
+document.getElementById('btn-iban-refresh').onclick = async () => {
+  try {
+    await loadIBANPool();
+    setIbanMsg('已刷新', true);
+  } catch(e) { setIbanMsg(e.message, false); }
+};
+document.getElementById('btn-iban-clear').onclick = async () => {
+  if (!confirm('确认清空 IBAN 复用库？清空后将重新现场生成。')) return;
+  try {
+    await api('/api/iban-pool/clear', { method:'POST', body: '{}' });
+    await loadIBANPool();
+    setIbanMsg('复用库已清空', true);
+  } catch(e) { setIbanMsg(e.message, false); }
+};
+function sub2FormPayload() {
+  return {
+    url: document.getElementById('sub2-url').value.trim(),
+    email: document.getElementById('sub2-email').value.trim(),
+    password: document.getElementById('sub2-password').value,
+    apiKey: document.getElementById('sub2-key').value.trim(),
+    group: document.getElementById('sub2-group').value.trim() || '2',
+    autoExport: document.getElementById('sub2-auto-export').checked,
+    autoExportSk: document.getElementById('sub2-auto-export-sk').checked,
+    autoPush: document.getElementById('sub2-auto-push').checked,
+    concurrency: 10
+  };
+}
+document.getElementById('accounts').addEventListener('input', syncCountFromPool);
+document.getElementById('accounts').addEventListener('change', syncCountFromPool);
+document.getElementById('btn-sub2-save').onclick = async () => {
+  try {
+    await api('/api/sub2-config', { method:'POST', body: JSON.stringify(sub2FormPayload()) });
+    document.getElementById('sub2-key').value = '';
+    document.getElementById('sub2-password').value = '';
+    await loadSub2();
+  } catch(e) { setSub2Msg(e.message, false); }
+};
+document.getElementById('btn-sub2-test').onclick = async () => {
+  const btn = document.getElementById('btn-sub2-test');
+  try {
+    btn.disabled = true;
+    setSub2Msg('正在测试 SUB 连接…');
+    const r = await api('/api/sub2-config/test', { method:'POST', body: JSON.stringify(sub2FormPayload()) });
+    const m = r.result?.message || '连接成功';
+    const ms = r.result?.latencyMs != null ? ` · ${r.result.latencyMs}ms` : '';
+    setSub2Msg(m + ms, true);
+  } catch(e) { setSub2Msg('连接失败: ' + e.message, false); }
+  finally { btn.disabled = false; }
+};
+document.getElementById('btn-sub2-export').onclick = async () => {
+  try {
+    const sk = document.getElementById('sub2-auto-export-sk').checked;
+    const r = await api('/api/jobs/export-sub2json', { method:'POST', body: JSON.stringify({ upload:false, exportJson:true, exportSk: sk }) });
+    let msg = '已导出 OAuth JSON: ' + (r.path||'');
+    if (r.skTxtPath) msg += ' · sk文本: ' + r.skTxtPath;
+    setSub2Msg(msg, true);
+    await refresh();
+  } catch(e) { setSub2Msg(e.message, false); }
+};
+document.getElementById('btn-sub2-export-sk').onclick = async () => {
+  try {
+    const r = await api('/api/jobs/export-sub2json', { method:'POST', body: JSON.stringify({ upload:false, exportJson:false, exportSk:true }) });
+    setSub2Msg('已导出 email----sk: ' + (r.skTxtPath||r.path||''), true);
+    await refresh();
+  } catch(e) { setSub2Msg(e.message, false); }
+};
+document.getElementById('btn-sub2-push').onclick = async () => {
+  try {
+    const sk = document.getElementById('sub2-auto-export-sk').checked;
+    const r = await api('/api/jobs/export-sub2json', { method:'POST', body: JSON.stringify({ upload:true, exportJson:true, exportSk: sk }) });
+    setSub2Msg('已推送' + (r.accountId ? '（ID: '+r.accountId+'）' : '') + (r.path ? ' · '+r.path : '') + (r.skTxtPath ? ' · '+r.skTxtPath : ''), true);
+    await refresh();
+  } catch(e) { setSub2Msg(e.message, false); }
+};
+(async () => {
+  try {
+    const t = await api('/api/proxy-template');
+    if (t.template) document.getElementById('proxy-tpl').value = t.template;
+  } catch {}
+  try { await loadSub2(); } catch {}
+  try { await loadIBANPool(); } catch {}
+  syncCountFromPool();
+  refresh().catch(()=>{});
+})();
+setInterval(()=>refresh().catch(()=>{}), 4000);
+</script>
+</body>
+</html>
