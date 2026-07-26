@@ -227,6 +227,19 @@ func (s *Store) AcquireByEmails(emails []string) ([]*Account, error) {
 	return out, s.saveLocked()
 }
 
+// FailedEmails 返回当前 failed 账号邮箱（池内顺序）。
+func (s *Store) FailedEmails() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, a := range s.Items {
+		if a != nil && a.Status == StatusFailed {
+			out = append(out, a.Email)
+		}
+	}
+	return out
+}
+
 // ResetForRerun 仅把 failed 重置为 idle，便于失败重试。
 // done 保持 done，不会自动打回 idle（要重跑请重新粘贴该账号再导入）。
 func (s *Store) ResetForRerun() (int, error) {

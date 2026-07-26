@@ -217,6 +217,7 @@
           <input id="wait" type="number" min="30" value="120">
         </label>
         <button class="primary" id="btn-run">全自动跑</button>
+        <button id="btn-retry-failed">重试失败</button>
       </div>
       <div id="stats" style="margin-top:8px"></div>
       <div class="msg" id="msg"></div>
@@ -404,14 +405,46 @@ document.getElementById('btn-test-proxy').onclick = async () => {
   } catch(e) { setProxyMsg('代理检测失败: ' + e.message, false); }
   finally { btn.disabled = false; }
 };
-document.getElementById('btn-run').onclick = async () => {
-  const btn = document.getElementById('btn-run');
+function setRunButtonsDisabled(v) {
+  document.getElementById('btn-run').disabled = v;
+  document.getElementById('btn-retry-failed').disabled = v;
+}
+async function runAuto(body, startMsg) {
+  setRunButtonsDisabled(true);
   try {
-    btn.disabled = true;
-    syncCountFromPool();
     setLogs('等待运行…');
-    setMsg('保存代理 → 导入账号 → 发码/IMAP取码/验码/结账…');
+    setMsg(startMsg || '运行中…');
     await api('/api/proxy-template', { method:'POST', body: JSON.stringify({ template: document.getElementById('proxy-tpl').value.trim() }) });
+    const r = await api('/api/auto-run', {
+      method:'POST',
+      body: JSON.stringify({
+        concurrency: Number(document.getElementById('concurrency').value||3),
+        waitSec: Number(document.getElementById('wait').value||120),
+        plan: 'max_20x',
+        country: 'DE',
+        ...body
+      })
+    });
+    const ok = (r.results||[]).filter(x=>x.ok).length;
+    const fail = (r.results||[]).length - ok;
+    setMsg(`完成：成功 ${ok}，失败 ${fail} · 并发 ${r.concurrency||1} · 指纹库 ${r.fingerprints||0}`, fail===0);
+    const parts = (r.results||[]).map(x => {
+      const logs = (x.job && x.job.logs) ? x.job.logs.join('\n') : '';
+      const head = `======== ${x.email||'?'} · ${x.ok?'OK':'FAIL'}${x.error?(' · '+x.error):''} ========`;
+      return head + (logs ? '\n'+logs : '');
+    });
+    setLogs(parts.join('\n\n') || '暂无日志');
+    await refresh();
+  } catch(e) {
+    setMsg(e.message, false);
+    await refresh();
+  } finally {
+    setRunButtonsDisabled(false);
+  }
+}
+document.getElementById('btn-run').onclick = async () => {
+  try {
+    syncCountFromPool();
     const text = document.getElementById('accounts').value;
     if (!text.trim() || countPoolLines() < 1) {
       throw new Error('请在账号框粘贴要跑的账号（每行一条），全自动只会跑文本框里的号');
@@ -422,32 +455,22 @@ document.getElementById('btn-run').onclick = async () => {
       throw new Error('未能从文本框解析出有效账号，格式：email----password----clientId----refreshToken');
     }
     const upd = imp.updated != null ? imp.updated : (imp.skipped || 0);
-    setMsg(`已入库：新增 ${imp.added||0}，更新 ${upd} · 本次将跑 ${emails.length} 个：${emails.join(', ')}`, true);
+    setMsg(`已入库：新增 ${imp.added||0}，更新 ${upd} · 本次将跑 ${emails.length} 个`, true);
     syncCountFromPool();
-    const r = await api('/api/auto-run', {
-      method:'POST',
-      body: JSON.stringify({
-        count: emails.length,
-        emails,
-        concurrency: Number(document.getElementById('concurrency').value||3),
-        waitSec: Number(document.getElementById('wait').value||120),
-        plan: 'max_20x',
-        country: 'DE'
-      })
-    });
-    const ok = (r.results||[]).filter(x=>x.ok).length;
-    const fail = (r.results||[]).length - ok;
-    setMsg(`完成：成功 ${ok}，失败 ${fail} · 并发 ${r.concurrency||1} · 指纹库 ${r.fingerprints||0}`, fail===0);
-    const first = (r.results||[])[0];
-    if (first && first.job && first.job.logs) {
-      setLogs(first.job.logs.join('\n'));
-    }
-    await refresh();
+    await runAuto({ count: emails.length, emails }, `全自动：${emails.length} 个账号…`);
   } catch(e) {
     setMsg(e.message, false);
-    await refresh();
-  } finally {
-    btn.disabled = false;
+  }
+};
+document.getElementById('btn-retry-failed').onclick = async () => {
+  try {
+    const acc = await api('/api/accounts');
+    const n = (acc.stats && acc.stats.failed) || 0;
+    if (n < 1) throw new Error('当前没有 failed 账号可重试');
+    if (!confirm(`重试池内全部 ${n} 个 failed 账号？（不改动 done）`)) return;
+    await runAuto({ retryFailed: true, count: n }, `重试失败：${n} 个账号…`);
+  } catch(e) {
+    setMsg(e.message, false);
   }
 };
 document.getElementById('btn-refresh').onclick = () => refresh().catch(e=>setMsg(e.message,false));

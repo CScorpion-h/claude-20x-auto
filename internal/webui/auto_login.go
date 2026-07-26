@@ -127,6 +127,7 @@ func (s *Server) handleAutoRun(w http.ResponseWriter, r *http.Request) {
 		Concurrency int      `json:"concurrency"`
 		Emails      []string `json:"emails"` // 指定则只跑这些邮箱（文本框顺序）
 		Text        string   `json:"text"`   // 可选：从账号行解析 emails
+		RetryFailed bool     `json:"retryFailed"` // 重试池内全部 failed（忽略文本框）
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, err)
@@ -149,7 +150,13 @@ func (s *Server) handleAutoRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	emails := req.Emails
-	if len(emails) == 0 && strings.TrimSpace(req.Text) != "" {
+	if req.RetryFailed {
+		emails = s.Accounts.FailedEmails()
+		if len(emails) == 0 {
+			writeErr(w, fmt.Errorf("没有 failed 账号可重试"))
+			return
+		}
+	} else if len(emails) == 0 && strings.TrimSpace(req.Text) != "" {
 		emails = msmail.EmailsFromLines(splitLines(req.Text))
 	}
 
@@ -159,7 +166,7 @@ func (s *Server) handleAutoRun(w http.ResponseWriter, r *http.Request) {
 	var accs []*msmail.Account
 	var err error
 	if len(emails) > 0 {
-		// 只跑文本框指定账号，绝不误选池里其它旧号
+		// 只跑指定账号（文本框或 failed 列表），绝不误选池里其它旧号
 		accs, err = s.Accounts.AcquireByEmails(emails)
 	} else {
 		// 兼容：未指定邮箱时按 idle 池取 N 个（仅把 failed 打回 idle；done 不动）
