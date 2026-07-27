@@ -326,6 +326,14 @@ func (s *Store) ClearDone() error {
 	return s.saveLocked()
 }
 
+// ClearAll 清空整个账号池。
+func (s *Store) ClearAll() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Items = []*Account{}
+	return s.saveLocked()
+}
+
 func (s *Store) update(id string, fn func(*Account)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -73,10 +73,10 @@ if ($hits.Count -gt 0) {
   exit 1
 }
 
-# Verify Chinese README is readable UTF-8
+# Verify README copied (avoid non-ASCII literals in this .ps1 for Windows PS 5.1)
 $readmeText = [System.IO.File]::ReadAllText((Join-Path $pkgDir 'README.txt'), $utf8NoBom)
-if ($readmeText -notmatch '一键部署') {
-  throw 'README.txt Chinese content check failed (encoding broken?)'
+if ($readmeText -notmatch 'Claude SEPA UI' -or $readmeText -notmatch 'start\.bat') {
+  throw 'README.txt content check failed'
 }
 
 Write-Host 'SANITIZE_OK'

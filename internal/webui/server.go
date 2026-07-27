@@ -94,6 +94,7 @@ func (s *Server) routes() {
 
 	s.Mux.HandleFunc("/api/accounts", s.handleAccountsList)
 	s.Mux.HandleFunc("/api/accounts/import", s.handleAccountsImport)
+	s.Mux.HandleFunc("/api/accounts/clear", s.handleAccountsClear)
 	s.Mux.HandleFunc("/api/proxy-template", s.handleProxyTemplate)
 	s.Mux.HandleFunc("/api/proxy-template/test", s.handleProxyTemplateTest)
 	s.Mux.HandleFunc("/api/sub2-config", s.handleSub2Config)

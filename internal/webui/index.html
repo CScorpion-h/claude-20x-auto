@@ -97,8 +97,43 @@
     .row { display: grid; gap: 8px; align-items: end; margin-top: 8px; }
     .row-2 { grid-template-columns: 1fr 1fr; }
     .row-3 { grid-template-columns: 1fr 1fr 1fr; }
-    .row-run { grid-template-columns: 1fr 1fr 1fr auto; }
-    .row-btns { grid-template-columns: repeat(auto-fill, minmax(96px, auto)); }
+    .row-params {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      margin-top: 10px;
+    }
+    .row-params label { margin: 0; }
+    .row-params input { margin-top: 4px; }
+    .row-actions { display: flex; gap: 8px; margin-top: 10px; }
+    .row-actions button { flex: 1; min-height: 38px; padding: 9px 12px; }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .card-head h2 { margin: 0; }
+    .card-head .head-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      justify-content: flex-end;
+    }
+    .card-head .head-actions button {
+      flex: 0 0 auto;
+      min-height: 28px;
+      padding: 4px 10px;
+      font-size: 11px;
+    }
+    .stats-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 10px;
+    }
+    .stats-row .pill { margin: 0; }
+    .row-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .row-btns button { flex: 1 1 96px; min-height: 34px; }
     .checks {
       display: flex; flex-wrap: wrap; gap: 8px 14px;
       margin-top: 8px; color: var(--text); font-size: 12px;
@@ -202,11 +237,17 @@
     </div>
 
     <div class="card">
-      <h2>账号池</h2>
+      <div class="card-head">
+        <h2>账号池</h2>
+        <div class="head-actions">
+          <button type="button" id="btn-clear-text">清空文本框</button>
+          <button type="button" id="btn-clear-pool">清空账号池</button>
+        </div>
+      </div>
       <label>每行：email----password----clientId----refreshToken
         <textarea id="accounts" placeholder="user@outlook.com----pass----9e5f94bc-...----M.C503_BL2.0..."></textarea>
       </label>
-      <div class="row row-run">
+      <div class="row row-params">
         <label>数量
           <input id="count" type="number" min="1" value="1">
         </label>
@@ -216,10 +257,12 @@
         <label>等码(秒)
           <input id="wait" type="number" min="30" value="120">
         </label>
+      </div>
+      <div class="row-actions">
         <button class="primary" id="btn-run">全自动跑</button>
         <button id="btn-retry-failed">重试失败</button>
       </div>
-      <div id="stats" style="margin-top:8px"></div>
+      <div id="stats" class="stats-row"></div>
       <div class="msg" id="msg"></div>
     </div>
 
@@ -469,6 +512,22 @@ document.getElementById('btn-retry-failed').onclick = async () => {
     if (n < 1) throw new Error('当前没有 failed 账号可重试');
     if (!confirm(`重试池内全部 ${n} 个 failed 账号？（不改动 done）`)) return;
     await runAuto({ retryFailed: true, count: n }, `重试失败：${n} 个账号…`);
+  } catch(e) {
+    setMsg(e.message, false);
+  }
+};
+document.getElementById('btn-clear-text').onclick = () => {
+  document.getElementById('accounts').value = '';
+  syncCountFromPool();
+  setMsg('文本框已清空', true);
+};
+document.getElementById('btn-clear-pool').onclick = async () => {
+  try {
+    if (!confirm('确认清空账号池与任务列表？文本框不会自动清空。')) return;
+    await api('/api/accounts/clear', { method:'POST', body: '{}' });
+    setLogs('等待运行…');
+    setMsg('账号池已清空', true);
+    await refresh();
   } catch(e) {
     setMsg(e.message, false);
   }

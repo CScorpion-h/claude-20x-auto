@@ -51,6 +51,22 @@ func (s *Server) handleAccountsList(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleAccountsClear(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", 405)
+		return
+	}
+	if err := s.Accounts.ClearAll(); err != nil {
+		writeErr(w, err)
+		return
+	}
+	_ = s.Jobs.Clear()
+	writeJSON(w, map[string]any{
+		"ok":    true,
+		"stats": s.Accounts.Stats(),
+	})
+}
+
 func (s *Server) handleProxyTemplate(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		writeJSON(w, map[string]any{"template": s.ProxyTpl.GetTemplate()})
